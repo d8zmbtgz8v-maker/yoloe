@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>Life Timeline</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #13171c;
+    --panel2: #1a2028;
+    --line: #222a33;
+    --ink: #e8eef5;
+    --mute: #8a97a6;
+    --accent: #7cc4ff;
+    --warn: #ffb84d;
+    --good: #6ee7a7;
+    --bad: #ff7a7a;
+    --purple: #c084fc;
+    --pad: env(safe-area-inset-top, 0px);
+    --padB: env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--bg); color: var(--ink);
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    overflow: hidden; overscroll-behavior: none;
+  }
+  #app {
+    display: grid;
+    grid-template-rows: auto 44vh auto 1fr auto;
+    height: 100vh; width: 100vw;
+    padding-top: var(--pad); padding-bottom: var(--padB);
+  }
+  header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 12px; background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  header .title {
+    font-weight: 600; font-size: 15px; letter-spacing: .2px;
+  }
+  header .status {
+    margin-left: auto; font-size: 11px; color: var(--mute);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mute); }
+  .dot.live { background: var(--good); box-shadow: 0 0 8px var(--good); }
+  .dot.demo { background: var(--warn); }
+  button.icon {
+    background: var(--panel2); border: 1px solid var(--line);
+    color: var(--ink); border-radius: 8px; padding: 6px 10px;
+    font-size: 12px; cursor: pointer;
+  }
+  button.icon:active { background: var(--line); }
+  #map { width: 100%; height: 100%; background: #05070a; }
+  .leaflet-container { background: #05070a; }
+  .leaflet-control-attribution { font-size: 9px !important; opacity: 0.5; }
+  .kpis {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 6px; padding: 8px;
+    background: var(--panel); border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+  .kpi {
+    background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 10px; padding: 6px 8px;
+    display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  }
+  .kpi .k { font-size: 10px; color: var(--mute); text-transform: uppercase; letter-spacing: .5px; }
+  .kpi .v { font-size: 16px; font-weight: 600; }
+  .kpi .s { font-size: 10px; color: var(--mute); }
+  .kpi.hr .v { color: var(--bad); }
+  .kpi.steps .v { color: var(--accent); }
+  .kpi.sleep .v { color: var(--purple); }
+  .kpi.photos .v { color: var(--good); }
+  #timeline {
+    position: relative;
+    background: var(--panel);
+    overflow: hidden;
+  }
+  #timeline svg { display: block; width: 100%; height: 100%; }
+  .track-label {
+    fill: var(--mute); font-size: 10px; font-weight: 500;
+    text-transform: uppercase; letter-spacing: .5px;
+  }
+  .axis text { fill: var(--mute); font-size: 10px; }
+  .axis line, .axis path { stroke: var(--line); }
+  .grid line { stroke: var(--line); stroke-dasharray: 2,3; opacity: 0.5; }
+  .brush .selection { fill: var(--accent); fill-opacity: 0.12; stroke: var(--accent); }
+  .hr-path { fill: none; stroke: var(--bad); stroke-width: 1.2; opacity: .9; }
+  .steps-bar { fill: var(--accent); opacity: .75; }
+  .sleep-rect { fill: var(--purple); opacity: .7; rx: 2; }
+  .workout-rect { fill: var(--warn); opacity: .85; rx: 2; }
+  .event-rect { fill: #4fd1c5; opacity: .7; rx: 2; }
+  .photo-dot { fill: var(--good); }
+  .now-line { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3,3; opacity: .6; }
+  .footer {
+    display: flex; gap: 6px; padding: 6px 8px;
+    background: var(--panel); border-top: 1px solid var(--line);
+    overflow-x: auto; white-space: nowrap;
+  }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 999px; padding: 4px 10px; font-size: 11px;
+    color: var(--ink); cursor: pointer; flex: 0 0 auto;
+  }
+  .chip.active { background: var(--accent); color: #001826; border-color: var(--accent); }
+  #sheet {
+    position: fixed; inset: auto 0 0 0; z-index: 500;
+    background: var(--panel); border-top: 1px solid var(--line);
+    transform: translateY(calc(100% - 48px));
+    transition: transform .25s ease;
+    max-height: 80vh; display: flex; flex-direction: column;
+    padding-bottom: var(--padB);
+  }
+  #sheet.open { transform: translateY(0); }
+  #sheet .handle {
+    padding: 10px; text-align: center; font-size: 12px; color: var(--mute);
+    border-bottom: 1px solid var(--line); cursor: pointer; user-select: none;
+  }
+  #sheet .handle::before {
+    content: ''; display: block; width: 36px; height: 4px; border-radius: 2px;
+    background: var(--line); margin: 0 auto 6px;
+  }
+  #chat { flex: 1; overflow-y: auto; padding: 8px 12px; }
+  .msg { padding: 8px 10px; border-radius: 10px; margin-bottom: 6px; max-width: 88%; white-space: pre-wrap; font-size: 13px; }
+  .msg.me { background: var(--accent); color: #001826; margin-left: auto; }
+  .msg.ai { background: var(--panel2); border: 1px solid var(--line); }
+  .msg.sys { background: transparent; color: var(--mute); font-size: 11px; text-align: center; max-width: 100%; }
+  #composer {
+    display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--line);
+  }
+  #composer input {
+    flex: 1; background: var(--panel2); border: 1px solid var(--line);
+    color: var(--ink); border-radius: 10px; padding: 10px 12px; font-size: 14px;
+  }
+  #composer button {
+    background: var(--accent); color: #001826; border: 0;
+    border-radius: 10px; padding: 10px 14px; font-size: 13px; font-weight: 600;
+  }
+  #settings {
+    position: fixed; inset: 0; z-index: 600;
+    background: rgba(0,0,0,.6); display: none;
+    align-items: center; justify-content: center; padding: 16px;
+  }
+  #settings.open { display: flex; }
+  #settings .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 16px; width: 100%; max-width: 380px;
+  }
+  #settings h3 { margin: 0 0 12px; font-size: 14px; }
+  #settings label { display: block; font-size: 11px; color: var(--mute); margin: 8px 0 4px; }
+  #settings input, #settings select {
+    width: 100%; background: var(--panel2); border: 1px solid var(--line);
+    color: var(--ink); border-radius: 8px; padding: 8px 10px; font-size: 13px;
+  }
+  #settings .row { display: flex; gap: 8px; margin-top: 12px; }
+  #settings .row button { flex: 1; padding: 10px; border-radius: 8px; border: 0; cursor: pointer; font-weight: 600; }
+  .photo-marker {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--good); box-shadow: 0 0 0 2px rgba(110,231,167,.3);
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">Life Timeline</div>
+    <div class="status">
+      <span id="mode-dot" class="dot demo"></span>
+      <span id="mode-label">Demo data</span>
+      <button class="icon" id="btn-refresh">Sync</button>
+      <button class="icon" id="btn-settings">⚙</button>
+    </div>
+  </header>
+  <div id="map"></div>
+  <div class="kpis">
+    <div class="kpi steps"><div class="k">Steps</div><div class="v" id="kpi-steps">—</div><div class="s" id="kpi-steps-sub">today</div></div>
+    <div class="kpi hr"><div class="k">Avg HR</div><div class="v" id="kpi-hr">—</div><div class="s" id="kpi-hr-sub">24h bpm</div></div>
+    <div class="kpi sleep"><div class="k">Sleep</div><div class="v" id="kpi-sleep">—</div><div class="s" id="kpi-sleep-sub">last night</div></div>
+    <div class="kpi photos"><div class="k">Photos</div><div class="v" id="kpi-photos">—</div><div class="s" id="kpi-photos-sub">in range</div></div>
+  </div>
+  <div id="timeline"><svg></svg></div>
+  <div class="footer">
+    <div class="chip active" data-range="1">1d</div>
+    <div class="chip" data-range="3">3d</div>
+    <div class="chip" data-range="7">7d</div>
+    <div class="chip" data-range="30">30d</div>
+    <div class="chip" data-range="90">90d</div>
+    <div class="chip" id="chip-now">Now</div>
+  </div>
+</div>
+
+<div id="sheet">
+  <div class="handle" id="sheet-handle">↑ Ask the timeline</div>
+  <div id="chat">
+    <div class="msg sys">Ask about patterns in your data. Connects to a local Ollama, on-device Foundation Models (iOS 18+), or any OpenAI-compatible endpoint.</div>
+  </div>
+  <div id="composer">
+    <input id="msg-input" placeholder="e.g. How did sleep affect yesterday?" />
+    <button id="msg-send">Send</button>
+  </div>
+</div>
+
+<div id="settings">
+  <div class="card">
+    <h3>LLM endpoint</h3>
+    <label>Provider</label>
+    <select id="set-provider">
+      <option value="ollama">Ollama (local / LAN)</option>
+      <option value="openai">OpenAI-compatible</option>
+      <option value="foundation">iOS Foundation Models (via bridge)</option>
+      <option value="none">Off</option>
+    </select>
+    <label>Base URL</label>
+    <input id="set-url" placeholder="http://192.168.1.10:11434" />
+    <label>Model</label>
+    <input id="set-model" placeholder="llama3.2:3b" />
+    <label>API key (optional)</label>
+    <input id="set-key" placeholder="sk-…" type="password" />
+    <div class="row">
+      <button style="background:var(--panel2);color:var(--ink);" id="set-cancel">Cancel</button>
+      <button style="background:var(--accent);color:#001826;" id="set-save">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------- Bridge to native iOS (when running inside the Swift shell) ----------
+const Bridge = {
+  available: !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.bridge),
+  async call(type, params = {}) {
+    if (!this.available) throw new Error('bridge-unavailable');
+    const res = await window.webkit.messageHandlers.bridge.postMessage({ type, ...params });
+    if (typeof res === 'string') {
+      try { return JSON.parse(res); } catch { return res; }
+    }
+    return res;
+  }
+};
+
+// ---------- Settings / persistence ----------
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+const settings = {
+  provider: store.get('provider', 'ollama'),
+  url: store.get('url', 'http://localhost:11434'),
+  model: store.get('model', 'llama3.2:3b'),
+  key: store.get('key', ''),
+};
+
+// ---------- State ----------
+const state = {
+  rangeDays: 1,
+  end: new Date(),
+  start: new Date(Date.now() - 24*3600*1000),
+  data: null,       // { steps, hr, sleep, workouts, events, photos }
+  mode: 'demo',     // 'demo' | 'live'
+};
+
+// ---------- Demo data generator ----------
+function demoData(days) {
+  const end = new Date(); end.setMinutes(0,0,0);
+  const start = new Date(end - days*24*3600*1000);
+  const rand = (a,b) => a + Math.random()*(b-a);
+  const steps = [];
+  for (let t = +start; t < +end; t += 3600*1000) {
+    const h = new Date(t).getHours();
+    const base = (h >= 7 && h <= 22) ? 400 : 30;
+    steps.push({ t, v: Math.max(0, Math.round(base + (Math.random()-0.4)*400)) });
+  }
+  const hr = [];
+  for (let t = +start; t < +end; t += 5*60*1000) {
+    const h = new Date(t).getHours();
+    const base = (h >= 0 && h <= 6) ? 55 : 72;
+    hr.push({ t, v: Math.round(base + rand(-6, 12) + Math.sin(t/9e6)*4) });
+  }
+  const sleep = [];
+  for (let d = 0; d < days; d++) {
+    const bed = +start + d*86400000 + 23*3600000 + rand(-30,60)*60000;
+    const wake = bed + rand(6.5, 8.5)*3600000;
+    if (wake < +end) sleep.push({ t: bed, end: wake });
+  }
+  const workouts = [];
+  for (let d = 0; d < days; d++) {
+    if (Math.random() < 0.6) {
+      const s = +start + d*86400000 + (17+Math.random()*2)*3600000;
+      workouts.push({ t: s, end: s + rand(25, 75)*60000, type: ['Run','Strength','Cycle','Yoga','Walk'][Math.floor(Math.random()*5)] });
+    }
+  }
+  const events = [];
+  for (let d = 0; d < days; d++) {
+    const n = Math.floor(rand(1, 5));
+    for (let i = 0; i < n; i++) {
+      const s = +start + d*86400000 + (9+Math.random()*8)*3600000;
+      events.push({ t: s, end: s + rand(30, 90)*60000, title: ['Standup','1:1','Design','Focus','Review','Lunch'][Math.floor(Math.random()*6)] });
+    }
+  }
+  const photos = [];
+  const center = [37.7749, -122.4194];
+  for (let d = 0; d < days; d++) {
+    const n = Math.floor(rand(2, 10));
+    for (let i = 0; i < n; i++) {
+      const t = +start + d*86400000 + rand(9, 21)*3600000;
+      if (t > +end) continue;
+      photos.push({
+        t,
+        lat: center[0] + (Math.random()-0.5)*0.08,
+        lon: center[1] + (Math.random()-0.5)*0.08,
+      });
+    }
+  }
+  return { steps, hr, sleep, workouts, events, photos, start, end };
+}
+
+// ---------- Live data via bridge ----------
+async function liveData(days) {
+  const end = new Date();
+  const start = new Date(Date.now() - days*86400000);
+  const iso = (d) => d.toISOString();
+  const req = { start: iso(start), end: iso(end) };
+  const [steps, hr, sleep, workouts, events, photos] = await Promise.all([
+    Bridge.call('steps', req).catch(() => []),
+    Bridge.call('heartRate', req).catch(() => []),
+    Bridge.call('sleep', req).catch(() => []),
+    Bridge.call('workouts', req).catch(() => []),
+    Bridge.call('events', req).catch(() => []),
+    Bridge.call('photos', req).catch(() => []),
+  ]);
+  return { steps, hr, sleep, workouts, events, photos, start, end };
+}
+
+// ---------- KPIs ----------
+function updateKPIs(d) {
+  const stepsToday = d.steps.reduce((a,b) => a + (b.v || 0), 0);
+  document.getElementById('kpi-steps').textContent = stepsToday.toLocaleString();
+  const hrAvg = d.hr.length ? Math.round(d.hr.reduce((a,b) => a + b.v, 0) / d.hr.length) : '—';
+  document.getElementById('kpi-hr').textContent = hrAvg;
+  const lastSleep = d.sleep[d.sleep.length - 1];
+  if (lastSleep) {
+    const hrs = (lastSleep.end - lastSleep.t) / 3600000;
+    document.getElementById('kpi-sleep').textContent = hrs.toFixed(1) + 'h';
+  } else {
+    document.getElementById('kpi-sleep').textContent = '—';
+  }
+  document.getElementById('kpi-photos').textContent = d.photos.length.toLocaleString();
+}
+
+// ---------- Map ----------
+let map, photoLayer;
+function initMap() {
+  map = L.map('map', { zoomControl: true, attributionControl: true }).setView([37.7749, -122.4194], 12);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap © CARTO', subdomains: 'abcd', maxZoom: 19
+  }).addTo(map);
+  photoLayer = L.layerGroup().addTo(map);
+}
+function renderMap(photos) {
+  photoLayer.clearLayers();
+  if (!photos.length) return;
+  const bounds = [];
+  photos.forEach(p => {
+    if (p.lat == null || p.lon == null) return;
+    bounds.push([p.lat, p.lon]);
+    const marker = L.marker([p.lat, p.lon], {
+      icon: L.divIcon({ className: 'photo-marker-wrap', html: '<div class="photo-marker"></div>', iconSize: [10,10] })
+    });
+    marker.addTo(photoLayer);
+  });
+  if (bounds.length) map.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
+}
+
+// ---------- Timeline ----------
+function renderTimeline(d) {
+  const container = document.getElementById('timeline');
+  const svgEl = container.querySelector('svg');
+  svgEl.innerHTML = '';
+  const W = container.clientWidth;
+  const H = container.clientHeight;
+  const M = { top: 10, right: 12, bottom: 22, left: 50 };
+  const w = W - M.left - M.right;
+  const h = H - M.top - M.bottom;
+  const svg = d3.select(svgEl);
+  const g = svg.append('g').attr('transform', `translate(${M.left},${M.top})`);
+
+  const x = d3.scaleTime().domain([d.start, d.end]).range([0, w]);
+
+  // Track layout
+  const tracks = [
+    { key: 'events', label: 'Cal', h: 18 },
+    { key: 'workouts', label: 'Work', h: 18 },
+    { key: 'sleep', label: 'Sleep', h: 18 },
+    { key: 'steps', label: 'Steps', h: 40 },
+    { key: 'hr', label: 'HR', h: 50 },
+    { key: 'photos', label: 'Pics', h: 16 },
+  ];
+  let y = 0;
+  const trackY = {};
+  tracks.forEach(t => { trackY[t.key] = y; y += t.h + 6; });
+  const totalH = y;
+  const scale = h / totalH;
+  Object.keys(trackY).forEach(k => trackY[k] *= scale);
+  tracks.forEach(t => t.h *= scale);
+
+  // Grid / axis
+  const xAxis = d3.axisBottom(x).ticks(Math.max(3, Math.floor(w/70))).tickSizeOuter(0);
+  g.append('g').attr('class', 'axis').attr('transform', `translate(0,${h})`).call(xAxis);
+  const grid = g.append('g').attr('class', 'grid');
+  grid.selectAll('line').data(x.ticks(Math.max(3, Math.floor(w/70)))).enter().append('line')
+    .attr('x1', t => x(t)).attr('x2', t => x(t)).attr('y1', 0).attr('y2', h);
+
+  // Track labels
+  tracks.forEach(t => {
+    g.append('text').attr('class', 'track-label')
+      .attr('x', -8).attr('y', trackY[t.key] + t.h/2 + 3)
+      .attr('text-anchor', 'end').text(t.label);
+  });
+
+  // Events
+  g.append('g').selectAll('rect').data(d.events).enter().append('rect')
+    .attr('class', 'event-rect')
+    .attr('x', e => x(new Date(e.t)))
+    .attr('y', trackY.events + 1)
+    .attr('width', e => Math.max(2, x(new Date(e.end)) - x(new Date(e.t))))
+    .attr('height', tracks[0].h - 2)
+    .append('title').text(e => e.title || 'Event');
+
+  // Workouts
+  g.append('g').selectAll('rect').data(d.workouts).enter().append('rect')
+    .attr('class', 'workout-rect')
+    .attr('x', w0 => x(new Date(w0.t)))
+    .attr('y', trackY.workouts + 1)
+    .attr('width', w0 => Math.max(2, x(new Date(w0.end)) - x(new Date(w0.t))))
+    .attr('height', tracks[1].h - 2)
+    .append('title').text(w0 => w0.type || 'Workout');
+
+  // Sleep
+  g.append('g').selectAll('rect').data(d.sleep).enter().append('rect')
+    .attr('class', 'sleep-rect')
+    .attr('x', s => x(new Date(s.t)))
+    .attr('y', trackY.sleep + 1)
+    .attr('width', s => Math.max(2, x(new Date(s.end)) - x(new Date(s.t))))
+    .attr('height', tracks[2].h - 2);
+
+  // Steps (bars)
+  if (d.steps.length) {
+    const stepMax = d3.max(d.steps, s => s.v) || 1;
+    const sy = d3.scaleLinear().domain([0, stepMax]).range([tracks[3].h - 2, 0]);
+    const bw = Math.max(1, w / d.steps.length * 0.9);
+    g.append('g').selectAll('rect').data(d.steps).enter().append('rect')
+      .attr('class', 'steps-bar')
+      .attr('x', s => x(new Date(s.t)))
+      .attr('y', s => trackY.steps + sy(s.v))
+      .attr('width', bw)
+      .attr('height', s => (tracks[3].h - 2) - sy(s.v));
+  }
+
+  // HR line
+  if (d.hr.length) {
+    const hrMin = d3.min(d.hr, p => p.v), hrMax = d3.max(d.hr, p => p.v);
+    const hy = d3.scaleLinear().domain([hrMin - 5, hrMax + 5]).range([tracks[4].h - 2, 0]);
+    const line = d3.line().x(p => x(new Date(p.t))).y(p => trackY.hr + hy(p.v)).curve(d3.curveMonotoneX);
+    g.append('path').datum(d.hr).attr('class', 'hr-path').attr('d', line);
+  }
+
+  // Photo dots
+  g.append('g').selectAll('circle').data(d.photos).enter().append('circle')
+    .attr('class', 'photo-dot')
+    .attr('cx', p => x(new Date(p.t)))
+    .attr('cy', trackY.photos + tracks[5].h/2)
+    .attr('r', 2.5);
+
+  // Now line
+  const now = new Date();
+  if (now >= d.start && now <= d.end) {
+    g.append('line').attr('class', 'now-line')
+      .attr('x1', x(now)).attr('x2', x(now)).attr('y1', 0).attr('y2', h);
+  }
+}
+
+// ---------- Flow ----------
+async function loadAndRender() {
+  const days = state.rangeDays;
+  try {
+    if (Bridge.available) {
+      state.data = await liveData(days);
+      state.mode = 'live';
+      document.getElementById('mode-dot').className = 'dot live';
+      document.getElementById('mode-label').textContent = 'Live (iOS bridge)';
+    } else {
+      throw new Error('no bridge');
+    }
+  } catch (e) {
+    state.data = demoData(days);
+    state.mode = 'demo';
+    document.getElementById('mode-dot').className = 'dot demo';
+    document.getElementById('mode-label').textContent = 'Demo data';
+  }
+  state.start = state.data.start;
+  state.end = state.data.end;
+  updateKPIs(state.data);
+  renderMap(state.data.photos);
+  renderTimeline(state.data);
+}
+
+// ---------- UI wiring ----------
+document.querySelectorAll('.chip[data-range]').forEach(c => {
+  c.addEventListener('click', () => {
+    document.querySelectorAll('.chip[data-range]').forEach(x => x.classList.remove('active'));
+    c.classList.add('active');
+    state.rangeDays = parseInt(c.dataset.range, 10);
+    loadAndRender();
+  });
+});
+document.getElementById('chip-now').addEventListener('click', loadAndRender);
+document.getElementById('btn-refresh').addEventListener('click', async () => {
+  if (Bridge.available) {
+    try { await Bridge.call('requestPermissions'); } catch {}
+  }
+  loadAndRender();
+});
+
+// Settings
+const $ = id => document.getElementById(id);
+$('btn-settings').addEventListener('click', () => {
+  $('set-provider').value = settings.provider;
+  $('set-url').value = settings.url;
+  $('set-model').value = settings.model;
+  $('set-key').value = settings.key;
+  $('settings').classList.add('open');
+});
+$('set-cancel').addEventListener('click', () => $('settings').classList.remove('open'));
+$('set-save').addEventListener('click', () => {
+  settings.provider = $('set-provider').value;
+  settings.url = $('set-url').value.trim();
+  settings.model = $('set-model').value.trim();
+  settings.key = $('set-key').value.trim();
+  store.set('provider', settings.provider);
+  store.set('url', settings.url);
+  store.set('model', settings.model);
+  store.set('key', settings.key);
+  $('settings').classList.remove('open');
+});
+
+// Sheet
+let sheetOpen = false;
+$('sheet-handle').addEventListener('click', () => {
+  sheetOpen = !sheetOpen;
+  document.getElementById('sheet').classList.toggle('open', sheetOpen);
+});
+
+// ---------- Chat ----------
+function addMsg(role, text) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + role;
+  el.textContent = text;
+  const chat = $('chat');
+  chat.appendChild(el);
+  chat.scrollTop = chat.scrollHeight;
+  return el;
+}
+
+function summarize(d) {
+  const stepsTotal = d.steps.reduce((a,b) => a + (b.v || 0), 0);
+  const hrAvg = d.hr.length ? Math.round(d.hr.reduce((a,b) => a + b.v, 0) / d.hr.length) : null;
+  const sleepHrs = d.sleep.map(s => ((s.end - s.t)/3600000).toFixed(1));
+  return {
+    range: { start: d.start, end: d.end },
+    steps_total: stepsTotal,
+    hr_avg: hrAvg,
+    sleep_sessions_hours: sleepHrs,
+    workouts: d.workouts.map(w => ({ type: w.type, minutes: Math.round((w.end-w.t)/60000) })),
+    events_count: d.events.length,
+    photos_count: d.photos.length,
+  };
+}
+
+async function ask(q) {
+  addMsg('me', q);
+  const context = summarize(state.data);
+  const sys = `You are a concise personal-data analyst. Answer in 2-4 sentences. The user's recent timeline context (JSON): ${JSON.stringify(context)}`;
+  const pending = addMsg('ai', '…');
+  try {
+    const reply = await callLLM(sys, q);
+    pending.textContent = reply;
+  } catch (e) {
+    pending.textContent = 'LLM error: ' + e.message + '\n\n(Open ⚙ to configure endpoint.)';
+  }
+}
+
+async function callLLM(sys, user) {
+  if (settings.provider === 'none') throw new Error('provider off');
+
+  if (settings.provider === 'foundation') {
+    if (!Bridge.available) throw new Error('Foundation Models requires the iOS bridge');
+    return await Bridge.call('llm', { system: sys, user });
+  }
+
+  if (settings.provider === 'ollama') {
+    const r = await fetch(settings.url.replace(/\/$/, '') + '/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: settings.model || 'llama3.2:3b',
+        stream: false,
+        messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
+      }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    return j.message?.content || JSON.stringify(j);
+  }
+
+  if (settings.provider === 'openai') {
+    const r = await fetch(settings.url.replace(/\/$/, '') + '/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(settings.key ? { 'Authorization': 'Bearer ' + settings.key } : {}),
+      },
+      body: JSON.stringify({
+        model: settings.model || 'gpt-4o-mini',
+        messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
+      }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    return j.choices?.[0]?.message?.content || JSON.stringify(j);
+  }
+
+  throw new Error('Unknown provider');
+}
+
+$('msg-send').addEventListener('click', () => {
+  const v = $('msg-input').value.trim();
+  if (!v) return;
+  $('msg-input').value = '';
+  ask(v);
+});
+$('msg-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('msg-send').click();
+});
+
+// ---------- Boot ----------
+initMap();
+loadAndRender();
+window.addEventListener('resize', () => renderTimeline(state.data));
+</script>
+</body>
+</html>
